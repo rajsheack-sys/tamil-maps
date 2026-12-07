@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ta">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>தமிழ் வரைபடம்</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0e4d64">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--ink:#10303c;--sea:#0e4d64;--gold:#e8a317;--paper:#fffaf0;--land:#f3e6c4}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;font-family:"Noto Sans Tamil","Latha","Nirmala UI",system-ui,sans-serif;color:var(--ink)}
+body{display:flex;flex-direction:column}
+#top{padding:8px;padding-top:calc(8px + env(safe-area-inset-top,0px));background:var(--sea);position:relative;z-index:1000}
+#q{width:100%;padding:10px 14px;border:0;border-radius:22px;font:inherit;font-size:16px}
+#res{position:absolute;left:8px;right:8px;top:100%;background:#fff;border-radius:10px;box-shadow:0 6px 20px #0004;max-height:50vh;overflow:auto;display:none}
+#res div{padding:10px 14px;border-bottom:1px solid #eee;cursor:pointer}
+#maps{flex:1;position:relative}
+.map{position:absolute;inset:0;display:none;background:#cfe6f0}
+.map.on{display:block}
+#nav{display:flex;background:var(--paper);border-top:2px solid var(--gold);padding-bottom:env(safe-area-inset-bottom,0px)}
+#nav button{flex:1;padding:12px;border:0;background:none;font:inherit;font-size:17px;font-weight:600;color:#7a6a48}
+#nav button.on{color:var(--sea);box-shadow:inset 0 3px 0 var(--sea)}
+.fab{position:absolute;right:10px;z-index:900;border:0;border-radius:22px;padding:10px 16px;font:inherit;font-weight:600;background:var(--gold);color:var(--ink);box-shadow:0 2px 8px #0004}
+#quizBtn{top:10px}#poiBtn{top:56px;background:#fff}
+.lbl{background:none;border:0;box-shadow:none;color:#1b3a46;font-weight:600;font-size:12px;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff;padding:0}
+.lbl:before{display:none}
+.city{font-weight:500;color:#7a2d00;font-size:11px}
+#quiz{position:absolute;left:10px;right:10px;bottom:10px;z-index:950;background:var(--paper);border:2px solid var(--gold);border-radius:14px;padding:12px 14px;display:none;box-shadow:0 4px 16px #0005}
+#quiz b{font-size:18px}
+#quiz button{margin-top:6px;border:0;background:var(--sea);color:#fff;border-radius:16px;padding:6px 14px;font:inherit}
+</style>
+</head>
+<body>
+<div id="top"><input id="q" placeholder="தேடுங்கள்: நாடு, நகரம், மாவட்டம்…" autocomplete="off"><div id="res"></div></div>
+<div id="maps">
+  <div id="world" class="map on"></div>
+  <div id="tn" class="map"></div>
+  <button class="fab" id="quizBtn">🎯 வினாடி வினா</button>
+  <button class="fab" id="poiBtn" style="display:none">📍 சிறப்பு இடங்கள்</button>
+  <div id="quiz"></div>
+</div>
+<div id="nav"><button id="tW" class="on">🌍 உலகம்</button><button id="tT">🗺️ தமிழ்நாடு</button></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/topojson-client/3.1.0/topojson-client.min.js"></script>
+<script src="data.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const tiles=()=>L.tileLayer('https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}{r}.png',{attribution:'© OpenStreetMap, © CARTO',maxZoom:18});
+const world=L.map('world',{minZoom:2,worldCopyJump:true}).setView([20,60],3);
+const tn=L.map('tn',{minZoom:6}).setView([10.9,78.4],7);
+tiles().addTo(world);tiles().addTo(tn);
+const dn=new Intl.DisplayNames(['ta'],{type:'region'});
+let tab='world',countries=[],countryLayers=[],cityMarkers=[],poiLayer=L.layerGroup(),poiOn=false,distMarkers=[],quiz=null;
+const index=[];
+
+// ---- உலகம்: நாடுகள் (தமிழ் பெயர் உலாவியிலிருந்து) ----
+fetch('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json').then(r=>r.json()).then(t=>{
+  const gj=topojson.feature(t,t.objects.countries);
+  gj.features.forEach(f=>{
+    let name=f.properties.name;
+    try{ if(f.id) name=dn.of(String(f.id).padStart(3,'0')) }catch(e){}
+    f.ta=name;
+  });
+  const layer=L.geoJSON(gj,{style:{color:'#8a6d3b',weight:1,fillColor:'#f3e6c4',fillOpacity:.85},
+    onEachFeature:(f,l)=>{
+      countryLayers.push({f,l});
+      l.on('click',e=>{ if(quiz&&quiz.type==='country'){answer(f.ta===quiz.target.ta,f.ta);L.DomEvent.stopPropagation(e);} else l.bindPopup('<b>'+f.ta+'</b><br>'+f.properties.name).openPopup(e.latlng) });
+      const c=l.getBounds().getCenter();
+      const m=L.marker(c,{icon:L.divIcon({className:'',html:''}),interactive:false});
+      m.bindTooltip(f.ta,{permanent:true,direction:'center',className:'lbl'});
+      f._m=m;m._f=f;countries.push(f);
+      index.push({name:f.ta,en:f.properties.name,ll:c,z:5,map:'world'});
+    }}).addTo(world);
+  refreshLabels();
+});
+function refreshLabels(){
+  const z=world.getZoom(),b=world.getBounds();
+  countries.forEach(f=>{
+    const a=f._m,big=L.GeoJSON.geometryToLayer(f).getBounds();
+    const sz=Math.max(big.getEast()-big.getWest(),big.getNorth()-big.getSouth());
+    const show=(z>=5)||(z>=4&&sz>3)||(z>=3&&sz>12)||(z>=2&&sz>40);
+    if(show&&b.contains(a.getLatLng())){if(!world.hasLayer(a))a.addTo(world)}else if(world.hasLayer(a))world.removeLayer(a);
+  });
+  cityMarkers.forEach(m=>{const show=z>=3&&(z>=4||m._major);if(show){if(!world.hasLayer(m))m.addTo(world)}else if(world.hasLayer(m))world.removeLayer(m)});
+}
+world.on('zoomend moveend',refreshLabels);
+
+// ---- உலக நகரங்கள் ----
+CITIES.forEach(([n,la,ln,major])=>{
+  const m=L.circleMarker([la,ln],{radius:3,color:'#7a2d00',fillColor:'#c4551a',fillOpacity:1,weight:1});
+  m.bindTooltip(n,{permanent:true,direction:'right',className:'lbl city',offset:[4,0]});
+  m._major=!!major;cityMarkers.push(m);
+  index.push({name:n,ll:L.latLng(la,ln),z:8,map:'world'});
+});
+
+// ---- தமிழ்நாடு: 38 மாவட்டங்கள் ----
+DISTRICTS.forEach(([n,la,ln])=>{
+  const m=L.circleMarker([la,ln],{radius:7,color:'#0e4d64',fillColor:'#e8a317',fillOpacity:.95,weight:2}).addTo(tn);
+  m.bindTooltip(n,{permanent:true,direction:'right',className:'lbl',offset:[8,0]});
+  m._n=n;
+  m.on('click',e=>{ if(quiz&&quiz.type==='district'){answer(n===quiz.target[0],n);L.DomEvent.stopPropagation(e);} else m.bindPopup('<b>'+n+' மாவட்டம்</b>').openPopup() });
+  distMarkers.push(m);
+  index.push({name:n,ll:L.latLng(la,ln),z:10,map:'tn'});
+});
+POIS.forEach(([n,la,ln,k])=>{
+  const m=L.marker([la,ln]).bindPopup('<b>'+n+'</b><br>'+k).addTo(poiLayer);
+  index.push({name:n,ll:L.latLng(la,ln),z:12,map:'tn'});
+});
+
+// ---- தத்தல்கள் ----
+function setTab(t){
+  tab=t;
+  $('world').classList.toggle('on',t==='world');$('tn').classList.toggle('on',t==='tn');
+  $('tW').classList.toggle('on',t==='world');$('tT').classList.toggle('on',t==='tn');
+  $('poiBtn').style.display=t==='tn'?'block':'none';
+  stopQuiz();
+  setTimeout(()=>(t==='world'?world:tn).invalidateSize(),50);
+}
+$('tW').onclick=()=>setTab('world');$('tT').onclick=()=>setTab('tn');
+$('poiBtn').onclick=()=>{poiOn=!poiOn;poiOn?poiLayer.addTo(tn):tn.removeLayer(poiLayer);$('poiBtn').textContent=poiOn?'✖ சிறப்பு இடங்கள்':'📍 சிறப்பு இடங்கள்'};
+
+// ---- தேடல் ----
+$('q').oninput=e=>{
+  const v=e.target.value.trim().toLowerCase(),r=$('res');
+  if(!v){r.style.display='none';return}
+  const hits=index.filter(i=>i.name.toLowerCase().includes(v)||(i.en&&i.en.toLowerCase().includes(v))).slice(0,8);
+  r.innerHTML='';
+  hits.forEach(h=>{const d=document.createElement('div');d.textContent=h.name+(h.map==='tn'?'  (தமிழ்நாடு)':'');
+    d.onclick=()=>{setTab(h.map);(h.map==='world'?world:tn).setView(h.ll,h.z);r.style.display='none';$('q').value=''};r.appendChild(d)});
+  r.style.display=hits.length?'block':'none';
+};
+
+// ---- வினாடி வினா ----
+let score=0,asked=0,best=+(localStorage.getItem('best')||0);
+function nextQ(){
+  const box=$('quiz');
+  if(tab==='world'){
+    const f=countries[Math.floor(Math.random()*countries.length)];
+    quiz={type:'country',target:f};
+    box.innerHTML='இந்த நாட்டைத் தொடுக: <b>'+f.ta+'</b><br>மதிப்பெண்: '+score+'/'+asked+' · சிறந்தது: '+best+'<br><button onclick="stopQuiz()">நிறுத்து</button>';
+  }else{
+    const d=DISTRICTS[Math.floor(Math.random()*DISTRICTS.length)];
+    quiz={type:'district',target:d};
+    box.innerHTML='இந்த மாவட்டத்தைத் தொடுக: <b>'+d[0]+'</b><br>மதிப்பெண்: '+score+'/'+asked+' · சிறந்தது: '+best+'<br><button onclick="stopQuiz()">நிறுத்து</button>';
+  }
+  box.style.display='block';
+}
+function answer(ok,picked){
+  asked++;if(ok){score++;if(score>best){best=score;localStorage.setItem('best',best)}}
+  const msg=ok?'✅ சரி!':'❌ தவறு — நீங்கள் தொட்டது: '+picked;
+  $('quiz').innerHTML=msg+'<br>மதிப்பெண்: '+score+'/'+asked;
+  setTimeout(nextQ,1100);
+}
+function stopQuiz(){quiz=null;score=0;asked=0;$('quiz').style.display='none'}
+$('quizBtn').onclick=()=>{score=0;asked=0;nextQ()};
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('service-worker.js');
+</script>
+</body>
+</html>
